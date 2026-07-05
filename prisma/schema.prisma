@@ -1,0 +1,209 @@
+// This is your Prisma schema file for QUANTIA FX
+// Learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model ForexPair {
+  id          String   @id @default(uuid())
+  symbol      String   @unique // e.g. "EUR_USD", "GBP_USD", "USD_JPY", "AUD_USD"
+  name        String   // e.g. "Euro / US Dollar"
+  baseAsset   String   // e.g. "EUR"
+  quoteAsset  String   // e.g. "USD"
+  pipDecimal  Int      @default(4) // 4 for most pairs, 2 for JPY pairs
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model OhlcBar {
+  id          String   @id @default(uuid())
+  pair        String   // e.g. "EUR_USD"
+  timeframe   String   // "M5", "M15", "H1", "H4", "D1"
+  timestamp   DateTime
+  open        Float
+  high        Float
+  low         Float
+  close       Float
+  volume      Float
+  spread      Float    // dynamic spread simulation
+  atr         Float    // Average True Range (pre-computed/stored)
+  createdAt   DateTime @default(now())
+
+  @@unique([pair, timeframe, timestamp])
+  @@index([pair, timeframe])
+}
+
+model MacroEvent {
+  id          String   @id @default(uuid())
+  timestamp   DateTime
+  country     String   // e.g. "USD", "EUR", "GBP", "JPY"
+  indicator   String   // e.g. "FED Interest Rate Decision", "NFP", "CPI", "GDP"
+  actual      Float?
+  forecast    Float?
+  previous    Float?
+  impact      String   // "HIGH", "MEDIUM", "LOW"
+  sentiment   Float    // score from -1.0 (hawkish/dovish negative impact) to +1.0 (positive)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([timestamp])
+  @@index([country])
+}
+
+model NewsArticle {
+  id          String   @id @default(uuid())
+  timestamp   DateTime
+  title       String
+  content     String?
+  source      String   // e.g. "Reuters", "Bloomberg", "ForexFactory"
+  sentiment   Float    // score from -1.0 (extremely bearish) to +1.0 (extremely bullish)
+  impact      String   // "HIGH", "MEDIUM", "LOW"
+  pairs       String   // comma-separated list of pairs, e.g. "EUR_USD,GBP_USD" or "ALL"
+  createdAt   DateTime @default(now())
+
+  @@index([timestamp])
+}
+
+model AnalysisLog {
+  id                  String          @id @default(uuid())
+  timestamp           DateTime        @default(now())
+  pair                String          // e.g. "EUR_USD"
+  timeframe           String          // e.g. "H1"
+  score               Float           // Final blended score [-1.0, 1.0]
+  confidence          Float           // Confidence rating [0.0, 1.0]
+  riskScore           Float           // Risk assessment score [0.0, 1.0]
+  
+  // Auditable sub-engine scores
+  techScore           Float           // Technical Engine score
+  trendScore          Float           // Trend Engine score
+  priceActionScore    Float           // Price Action Engine score
+  newsScore           Float           // News Engine score
+  macroScore          Float           // Calendar Engine score
+  sentimentScore      Float           // Sentiment Engine score
+  correlationScore    Float           // Correlation Engine score
+  
+  explanation         String          // Detailed JSON string with full mathematical breakdown
+  modelVersion        String          // Link to ModelConfiguration version
+  createdAt           DateTime        @default(now())
+
+  // New Market Intelligence fields for quick lookup and persistence
+  dominantHypothesisId     String?
+  dominantHypothesisTitle  String?
+  marketPhase              String?
+  trendStructure           String?
+  volatilityRegime         String?
+  marketStateJson          String?         // Full MarketState object serialized
+  hypothesesJson           String?         // Hypotheses list serialized
+
+  scenarios           TradeScenario[]
+  paperTrades         PaperTrade[]
+
+  @@index([pair, timeframe])
+  @@index([timestamp])
+}
+
+model TradeScenario {
+  id                  String       @id @default(uuid())
+  analysisId          String
+  analysis            AnalysisLog  @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  direction           String       // "BULL", "BEAR", "NEUTRAL"
+  probability         Float        // calculated probability [0.0, 1.0]
+  entryPrice          Float
+  stopLoss            Float
+  takeProfit          Float
+  invalidationTrigger String       // text description of what invalidates this trade
+  catalysts           String       // JSON list of macro triggers
+  risks               String       // JSON list of risks
+  status              String       // "PENDING", "ACTIVE", "COMPLETED", "INVALIDATED"
+  outcome             String?      // "HIT_TP", "HIT_SL", "MANUAL_CLOSE", "EXPIRED"
+  pipsProfit          Float?       // profit or loss in pips
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  @@index([analysisId])
+}
+
+model ModelConfiguration {
+  id                 String   @id @default(uuid())
+  version            String   @unique // e.g. "v1.0.0"
+  isActive           Boolean  @default(false)
+  
+  // Weights (must sum to 1.0 ideally, or normalized in Scoring Engine)
+  techWeight         Float    @default(0.15)
+  trendWeight        Float    @default(0.15)
+  priceActionWeight  Float    @default(0.20)
+  newsWeight         Float    @default(0.10)
+  macroWeight        Float    @default(0.15)
+  sentimentWeight    Float    @default(0.15)
+  correlationWeight  Float    @default(0.10)
+  
+  description        String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model PerformanceMetric {
+  id             String   @id @default(uuid())
+  timestamp      DateTime @default(now())
+  modelVersion   String   // e.g. "v1.0.0"
+  winRate        Float    // e.g. 0.58 (58%)
+  sharpeRatio    Float    // e.g. 1.82
+  maxDrawdown    Float    // e.g. 0.082 (8.2%)
+  profitFactor   Float    // e.g. 1.65
+  expectancy     Float    // expectancy in pips
+  totalTrades    Int
+  createdAt      DateTime @default(now())
+
+  @@index([timestamp])
+}
+
+model ModelWeightsSuggestion {
+  id                 String   @id @default(uuid())
+  version            String
+  techWeight         Float
+  trendWeight        Float
+  priceActionWeight  Float
+  newsWeight         Float
+  macroWeight        Float
+  sentimentWeight    Float
+  correlationWeight  Float
+  description        String?
+  createdAt          DateTime @default(now())
+}
+
+model PaperTrade {
+  id                String       @id @default(uuid())
+  analysisLogId     String
+  analysisLog       AnalysisLog  @relation(fields: [analysisLogId], references: [id], onDelete: Cascade)
+  pair              String
+  timeframe         String
+  direction         String       // "BULL", "BEAR", "NEUTRAL"
+  entryPrice        Float
+  stopLoss          Float
+  takeProfit1       Float
+  takeProfit2       Float?       // optional target 2
+  openedAt          DateTime     @default(now())
+  closedAt          DateTime?
+  closePrice        Float?
+  status            String       @default("OPEN") // "OPEN", "CLOSED"
+  result            String       @default("UNKNOWN") // "WIN", "LOSS", "BREAKEVEN", "EXPIRED", "MANUAL_CLOSE", "UNKNOWN"
+  pnlPips           Float        @default(0.0)
+  pnlPercent        Float        @default(0.0)
+  hypothesisId      String
+  hypothesisTitle   String
+  confidenceAtEntry Float
+  riskAtEntry       Float
+  scoreAtEntry      Float
+  failureReason     String?      // FailureReason string
+  learningNotes     String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@index([analysisLogId])
+}
